@@ -6,6 +6,8 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSandbox, createNodeWorkerFactory } from '../src/index.mjs';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const open = [];
 async function make(opts = {}) {
@@ -332,6 +334,25 @@ describe('wasm mode: real limits', () => {
     setTimeout(() => ac.abort(), 50);
     await assert.rejects(p, (e) => e.name === 'AbortError');
     assert.equal(await sb.evaluate('return "back"'), 'back');
+  });
+
+  it('a limit hit after an await prints no engine abort on stderr, and the worker survives (andbox#54)', async () => {
+    const child = fileURLToPath(new URL('./fixtures/wasm-limit-child.mjs', import.meta.url));
+    const { code, out, err } = await new Promise((resolve) => {
+      const p = spawn(process.execPath, [child], { stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '';
+      let err = '';
+      p.stdout.on('data', (d) => (out += d));
+      p.stderr.on('data', (d) => (err += d));
+      p.on('exit', (code) => resolve({ code, out, err }));
+    });
+    assert.equal(err, '');
+    assert.deepEqual(out.trim().split('\n'), [
+      'memory ERR_ANDBOX_MEMORY_LIMIT 42',
+      'fuel ERR_ANDBOX_FUEL_EXHAUSTED 42',
+      'deadline ERR_ANDBOX_DEADLINE 42',
+    ]);
+    assert.equal(code, 0);
   });
 
   it('validates limit options', async () => {

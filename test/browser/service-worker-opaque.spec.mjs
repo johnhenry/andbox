@@ -7,14 +7,12 @@
 // itself and is framed cross-origin. README ("Serving a multi-file site to a
 // sandboxed frame") states the result; these tests pin it.
 //
-// Measured in Chromium and Firefox. WebKit does not launch on every dev
-// machine (missing system libraries), so the file is skipped there until it
-// has been measured.
+// Measured in Chromium, Firefox and WebKit (andbox#63: Playwright's WebKit
+// gives the same three results as the other two).
 import { test, expect } from '@playwright/test';
 import { files } from './fixtures/sw-site.mjs';
 
 test.setTimeout(90_000); // Firefox starts slowly on a loaded machine
-test.skip(({ browserName }) => browserName === 'webkit', 'not measured in WebKit');
 
 const PORT = Number(process.env.ANDBOX_TEST_PORT) || 47391;
 // Same server, different origin: localhost vs the page's 127.0.0.1.

@@ -160,3 +160,90 @@ describe('#8 capability calls get an AbortSignal tied to the sandbox lifetime', 
     assert.equal(await sb.evaluate("return await host.call('max', 3, 9, 4)"), 9);
   });
 });
+
+// andbox#35: in mode: 'wasm' a deadline, fuel or memory failure (or a throw)
+// ends the evaluation inside the engine and keeps the Worker, so the Worker's
+// lifetime signal does not fire. Each evaluation has its own signal there.
+describe("#35 mode: 'wasm': this.signal is aborted when its evaluation fails without a Worker restart", () => {
+  function recorder() {
+    const signals = [];
+    return {
+      signals,
+      capabilities: {
+        hang: async function () {
+          signals.push(this.signal);
+          await new Promise((resolve) => {
+            const t = setTimeout(resolve, 1500);
+            this.signal.addEventListener('abort', () => { clearTimeout(t); resolve(); });
+          });
+          return 'late';
+        },
+        quick: async function (x) { signals.push(this.signal); return x * 2; },
+      },
+    };
+  }
+
+  it('cooperative deadline while awaiting a host call', async () => {
+    const { signals, capabilities } = recorder();
+    const sb = await make({ mode: 'wasm', capabilities });
+    await sb.evaluate('return 1'); // the first evaluation in a new engine is slow
+    const t0 = Date.now();
+    await assert.rejects(
+      () => sb.evaluate("return await host.call('hang')", { deadlineMs: 300, timeoutMs: 5000 }),
+      (e) => e.code === 'ERR_ANDBOX_DEADLINE',
+    );
+    assert.ok(Date.now() - t0 < 1200, 'the deadline ended it, not the hard-kill backstop');
+    assert.equal(signals.length, 1);
+    assert.equal(signals[0].aborted, true);
+    assert.ok(signals[0].reason instanceof Error);
+  });
+
+  it('fuel exhaustion and a guest throw with a host call in flight', async () => {
+    const { signals, capabilities } = recorder();
+    const sb = await make({ mode: 'wasm', capabilities });
+    await assert.rejects(
+      () => sb.evaluate("host.call('hang'); while (true) {}", { fuel: 50 }),
+      (e) => e.code === 'ERR_ANDBOX_FUEL_EXHAUSTED',
+    );
+    assert.equal(signals[0].aborted, true);
+    await assert.rejects(() => sb.evaluate("host.call('hang'); throw new Error('guest')"), /guest/);
+    assert.equal(signals[1].aborted, true);
+  });
+
+  it('only the failed evaluation is affected: a concurrent and a later one keep a live signal', async () => {
+    const { signals, capabilities } = recorder();
+    const sb = await make({ mode: 'wasm', capabilities });
+    await sb.evaluate('return 1');
+    const slow = sb.evaluate("return await host.call('hang')", { deadlineMs: 4000 });
+    while (signals.length < 1) await sleep(10);
+    await assert.rejects(
+      () => sb.evaluate("return await host.call('hang')", { deadlineMs: 300 }),
+      (e) => e.code === 'ERR_ANDBOX_DEADLINE',
+    );
+    assert.equal(signals[1].aborted, true);
+    assert.equal(signals[0].aborted, false);
+    assert.equal(await slow, 'late');
+    assert.equal(signals[0].aborted, false);
+    assert.equal(await sb.evaluate("return await host.call('quick', 21)"), 42);
+    assert.equal(signals[2].aborted, false);
+    // An evaluation that returns normally leaves a call it did not await alone.
+    assert.equal(await sb.evaluate("host.call('hang'); return 'done'"), 'done');
+    assert.equal(signals[3].aborted, false);
+  });
+
+  it('a hard kill (AbortSignal, dispose) still aborts it', async () => {
+    const { signals, capabilities } = recorder();
+    const sb = await make({ mode: 'wasm', capabilities });
+    const ac = new AbortController();
+    const p = sb.evaluate("return await host.call('hang')", { signal: ac.signal });
+    while (signals.length < 1) await sleep(10);
+    ac.abort();
+    await assert.rejects(() => p, (e) => e.name === 'AbortError');
+    assert.equal(signals[0].aborted, true);
+    const p2 = sb.evaluate("return await host.call('hang')").catch(() => {});
+    while (signals.length < 2) await sleep(10);
+    await sb.dispose();
+    await p2;
+    assert.equal(signals[1].aborted, true);
+  });
+});

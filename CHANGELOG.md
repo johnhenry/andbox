@@ -2,8 +2,38 @@
 
 ## Unreleased
 
-Fixes and corrections; no API change.
-
+- **Added: `createSandbox({ signal })` cancels a sandbox that is still starting**
+  (`worker`, `node-worker`, `wasm` and `iframe` modes). Aborting before the promise
+  resolves rejects it with an `AbortError` and removes what the start made: the Worker
+  or frame, the handshake `message` listener and the startup timer. Aborting after it
+  resolved does nothing; `dispose()` ends a sandbox. `inline`, `data-uri` and
+  `service-worker` throw if `signal` is given, since they would ignore it. See
+  [#48](https://github.com/johnhenry/andbox/issues/48).
+- **Fixed: in `mode: 'wasm'`, a capability's `this.signal` did not abort when its
+  evaluation failed inside the engine.** A `deadlineMs`, `fuel` or `memoryBytes`
+  failure (or a throw) ends the evaluation and keeps the Worker, so the Worker's
+  lifetime signal never fired and an effectful capability still in flight ran on.
+  Each evaluation's calls now get a signal that also aborts when that evaluation
+  fails; other evaluations' calls are not touched, and an evaluation that returns
+  normally does not abort the calls it did not await. See
+  [#35](https://github.com/johnhenry/andbox/issues/35).
+- **Fixed: in `mode: 'wasm'`, a limit hit inside an async function printed
+  `Aborted(Assertion failed: list_empty(&rt->gc_obj_list) ... JS_FreeRuntime)` to
+  stderr.** QuickJS cannot free what an interrupted async function holds (code that
+  hit `fuel`, `deadlineMs` or `memoryBytes` after an `await`), so freeing its runtime
+  aborts the engine. andbox already caught that and loaded a fresh engine for the next
+  call; the engine's message for it is no longer printed. Nothing else the engine
+  prints is dropped. See [#54](https://github.com/johnhenry/andbox/issues/54).
+- Tests and docs, `mode: 'iframe'`: moving the frame while the sandbox is still
+  starting rejects `createSandbox()` with `Sandbox iframe unloaded ...` and leaves no
+  `message` listener, timer or element (`test/browser/iframe-mode.spec.mjs`; this
+  already held). The README says so and notes that `Element.moveBefore()` moves a
+  started frame without reloading it. See
+  [#61](https://github.com/johnhenry/andbox/issues/61).
+- Tests and docs: `test/browser/service-worker-opaque.spec.mjs` now runs in WebKit
+  too, with the same result as Chromium and Firefox: a host-origin Service Worker does
+  not serve a `sandbox="allow-scripts"` frame, a dedicated sandbox origin does. See
+  [#63](https://github.com/johnhenry/andbox/issues/63).
 - **Fixed: in a Node worker sandbox, `Response`, `Request` and `FormData` rejected a
   real `Blob` or `File` body** (`object.stream is not a function`, or the text
   `[object Blob]`), and `new Blob([...])` had no `text()`, `arrayBuffer()`, `size` or

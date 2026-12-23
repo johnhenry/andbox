@@ -544,6 +544,8 @@ export interface EvaluateOptions {
  * `signal` aborts when the sandbox's Worker is terminated (timeout, an
  * aborted `evaluate()`, `dispose()`, crash); cooperative capabilities should
  * pass it to whatever they are doing (`fetch(url, { signal })`, ...).
+ * In `mode: 'wasm'` it also aborts when the evaluation that made the call
+ * fails (deadline, fuel, memory limit, a throw) while the Worker lives on.
  */
 export interface CapabilityContext {
   signal: AbortSignal;
@@ -650,6 +652,14 @@ export interface SandboxOptions {
    * a live sandbox keeps the process alive until dispose().
    */
   unref?: boolean;
+  /**
+   * Cancels a sandbox that is still starting (`worker`, `node-worker`, `wasm`
+   * and `iframe` modes). Aborting before `createSandbox()` resolves rejects it
+   * with an `AbortError` and removes what the start made: the Worker or
+   * frame, the handshake listener and the startup timer. Aborting after it
+   * resolved does nothing; use `dispose()`. Other modes throw if it is given.
+   */
+  signal?: AbortSignal;
   /**
    * Hostnames `sandboxImport()` may load remote http(s) modules from, in
    * addition to the host of `baseURL`. Unset (default): remote imports are
