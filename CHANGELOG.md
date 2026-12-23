@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+Fixes and corrections; no API change.
+
+- **Fixed: in a Node worker sandbox, `Response`, `Request` and `FormData` rejected a
+  real `Blob` or `File` body** (`object.stream is not a function`, or the text
+  `[object Blob]`), and `new Blob([...])` had no `text()`, `arrayBuffer()`, `size` or
+  binary parts. The thread's prelude replaced the global `Blob` with a text-only
+  stand-in. `Blob` is now Node's own class there; `URL.createObjectURL()` in the
+  thread still returns an importable `data:` URL for a `Blob` built from strings, and
+  now hands any other `Blob` to Node's own `createObjectURL`. See
+  [#57](https://github.com/johnhenry/andbox/issues/57).
+- **Types: `createSandbox({ mode: 'inline' })` and `{ mode: 'data-uri' }` now type-check**
+  (they failed with TS2769). New `InlineSandboxOptions`, `InlineSandbox` and
+  `InlineExecuteResult` describe what these modes take and return: the object itself,
+  not a promise, with `execute()` and `terminate()`.
+- README: a `csp` does not stop an iframe sandbox from navigating itself to another
+  host (that is what `frameSrc` is for), so the `csp` example no longer says it leaves
+  "no network"; the "Sandbox Modes" snippet no longer declares `const result` twice;
+  `createStdio()` is described as returning `{ push, end, stream }`; the `wasm` bullet
+  no longer says it is the only mode that withholds `fetch` and the other Worker
+  globals (worker modes have deleted them since 0.1.0).
+- Tests: `test/node-mode.test.mjs` runs `Blob`, `File`, `Request`, `FormData`, a `Blob`
+  subclass and a `Blob` module import inside the Node worker, with and without
+  `nodeWorker.permissions`.
+
 ## 0.3.6 — Service-worker mode and opaque-origin frames, documented and tested (2026-10-20)
 
 Documentation and tests; no API change. See [#60](https://github.com/johnhenry/andbox/issues/60).
