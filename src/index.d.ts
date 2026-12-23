@@ -432,7 +432,7 @@ export interface BridgeStats {
 
 // ── stdio ──
 
-/** An async iterable stdio stream with push/end controls. */
+/** What createStdio() returns: push/end controls and the async iterable `stream`. */
 export interface StdioStream {
   /** Push a message to the stream. No-op after end(). */
   push: (msg: string) => void;
@@ -443,8 +443,8 @@ export interface StdioStream {
 }
 
 /**
- * Create an async iterable stdio stream.
- * Push messages via push(), close via end().
+ * Create a stdio stream: `{ push, end, stream }`.
+ * Push messages via push(), close via end(), read with `for await (const msg of stdio.stream)`.
  */
 export declare function createStdio(): StdioStream;
 
@@ -596,6 +596,7 @@ export interface SandboxOptions {
   mode?: 'worker' | 'node-worker' | 'wasm';
   // Any other value throws: supported modes are 'worker', 'node-worker', 'wasm', 'iframe', 'inline', 'data-uri', 'service-worker'.
   // 'iframe' takes IframeSandboxOptions (below).
+  // 'inline' and 'data-uri' take InlineSandboxOptions (below).
   /**
    * `mode: 'wasm'` only. URL of an ES module built from
    * `@johnhenry/andbox/wasm-engine` (the QuickJS engine entry), served from
@@ -892,6 +893,54 @@ export interface IframeSandbox extends Sandbox {
   readonly frameWindow: Window | null;
 }
 
+/**
+ * Options for `createSandbox({ mode: 'inline' })` and
+ * `createSandbox({ mode: 'data-uri' })`. Neither mode isolates the code:
+ * it runs in the calling context. `network` and `bridges` throw in these
+ * modes; the other Worker-mode options are ignored.
+ */
+export interface InlineSandboxOptions {
+  /** Mode discriminant. */
+  mode: 'inline' | 'data-uri';
+  /**
+   * Values the code can use by name. `inline`: passed as function
+   * parameters. `data-uri`: destructured at the top of the module, so every
+   * key must be a valid identifier.
+   */
+  globals?: Record<string, any>;
+  /** Default timeout in milliseconds for execute() calls (default 30000). */
+  defaultTimeoutMs?: number;
+}
+
+/** What `InlineSandbox.execute()` resolves with. */
+export interface InlineExecuteResult {
+  /** False when the code threw or timed out (`data-uri`: also when it failed to parse). */
+  success: boolean;
+  /** Everything passed to `print()`, one call per line. */
+  output: string;
+  /**
+   * `inline`: the value the code `return`ed. `data-uri`: the module's
+   * `export default`. Absent when `success` is false.
+   */
+  returnValue?: any;
+  /** The error message. Present only when `success` is false. */
+  error?: string;
+}
+
+/** A sandbox created with `mode: 'inline'` or `mode: 'data-uri'`. Returned directly, not in a promise. */
+export interface InlineSandbox {
+  /**
+   * Run code. `inline` wraps it in an async function body; `data-uri`
+   * imports it as an ES module. `print(...args)` appends a line to `output`.
+   * After `timeout` ms (default: `defaultTimeoutMs`) the result is a
+   * failure, but the code itself is not stopped. In `inline` mode a syntax
+   * error rejects instead of resolving with a failure.
+   */
+  execute(code: string, options?: { timeout?: number }): Promise<InlineExecuteResult>;
+  /** Does nothing; present for symmetry. */
+  terminate(): void;
+}
+
 /** Options for createSandbox({ mode: 'service-worker' }). */
 export interface ServiceWorkerSandboxOptions {
   /** Mode discriminant. */
@@ -963,6 +1012,7 @@ export interface ServiceWorkerSandbox {
  * @returns A promise that resolves to the sandbox instance.
  */
 export declare function createSandbox(options: IframeSandboxOptions): Promise<IframeSandbox>;
+export declare function createSandbox(options: InlineSandboxOptions): InlineSandbox;
 export declare function createSandbox(options?: SandboxOptions): Promise<Sandbox>;
 export declare function createSandbox(
   options: ServiceWorkerSandboxOptions,

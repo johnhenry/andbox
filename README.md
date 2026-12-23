@@ -96,7 +96,7 @@ andbox supports seven execution modes (any other `mode` throws an error listing 
 
 - **`worker`** (default) -- Runs in a dedicated Worker with an RPC bridge, import maps, virtual modules, and hard-kill timeout semantics. See [Security model](#security-model) for what this does and doesn't protect against.
 - **`node-worker`** -- The `worker` mode on `node:worker_threads`. Selected automatically under Node when there is no global `Worker`; see [Node](#node).
-- **`wasm`** -- Optional. Runs the code in QuickJS-ng compiled to WebAssembly *inside* the Worker (or worker thread), with `host.call` as the only authority and real memory, stack, fuel and deadline limits. The only mode that withholds the Worker's own globals (`fetch`, `WebSocket`, `importScripts`, ...). See [`mode: 'wasm'`](#mode-wasm).
+- **`wasm`** -- Optional. Runs the code in QuickJS-ng compiled to WebAssembly *inside* the Worker (or worker thread), with `host.call` as the only authority and real memory, stack, fuel and deadline limits. The Worker's own globals (`fetch`, `WebSocket`, `importScripts`, ...) are not just deleted, as the worker modes do: they do not exist in that engine, and neither do `import()` of a URL, timers or `process`. See [`mode: 'wasm'`](#mode-wasm).
 - **`iframe`** -- Browser only. Runs the code in a sandboxed `<iframe sandbox="allow-scripts" srcdoc>`: an opaque origin with its own realm, `window` and `document`, so the code can render real DOM (charts, canvas animations, HTML) that you mount in your page. Same API as `worker`. The first mode with a browser-enforced origin boundary; see [`mode: 'iframe'`](#mode-iframe) for what that does and does not cover.
 - **`inline`** -- Same-thread execution via AsyncFunction. Lighter weight, no Worker overhead, no isolation at all -- code runs with full access to the calling context. Only for code you already trust.
 - **`data-uri`** -- Dynamic `import()` via Blob URL (a `data:` URL under Node). Module-level separation without a Worker. Supports globals injection.
@@ -105,11 +105,13 @@ andbox supports seven execution modes (any other `mode` throws an error listing 
 ```js
 // Inline mode (no Worker)
 const inline = createSandbox({ mode: 'inline', globals: { math: Math } });
-const result = await inline.execute('return math.sqrt(16)');
+const inlineResult = await inline.execute('return math.sqrt(16)');
+// { success: true, output: '', returnValue: 4 }
 
 // Data-URI mode
 const dataUri = createSandbox({ mode: 'data-uri', globals: { x: 42 } });
-const result = await dataUri.execute('print(x)');
+const dataUriResult = await dataUri.execute('print(x)');
+// { success: true, output: '42', returnValue: undefined }
 
 // Service-Worker mode (browser only -- see examples/06-service-worker-mode/)
 const site = await createSandbox({
@@ -282,7 +284,7 @@ pane.iframe.style.height = '300px'; // the live element; size it like any other
 - **`sandbox.iframe` is the live element, and it changes.** A timeout, an abort, or the frame navigating/reloading itself replaces it with a new element in the same place, with the same attributes (`class`, `style`, `width`, ...); everything the old document held is gone. `onFrame(iframe)` is called for every new frame before it is attached, so set things up there if you need them on every frame, or insert the frame yourself there. `sandbox.iframe` is `null` after `dispose()`.
 - **Do not move the element in the DOM.** Re-parenting an iframe reloads its document. andbox notices (the pending call rejects with `Sandbox iframe unloaded ...`) and the next call gets a fresh frame, but state is lost. Pass `container` (or place it in `onFrame`) instead. A move while the sandbox is still starting (after the element's first `load`, before `createSandbox()` resolves) rejects `createSandbox()` with the same error, and andbox removes the frame, its handshake listener and its startup timer; create the sandbox again where you want it. [`Element.moveBefore()`](https://developer.mozilla.org/en-US/docs/Web/API/Element/moveBefore), where the browser has it, moves the element without reloading it, so the sandbox keeps running.
 - **Remote modules are cross-origin requests.** The frame's origin is `null`, so a module URL must be served with `Access-Control-Allow-Origin` (CDNs such as esm.sh do). A relative `sandboxImport('./x.js')` resolves against `baseURL` (default: your page URL) and needs the same header.
-- **`csp`** is injected as `<meta http-equiv="Content-Security-Policy">` after andbox's bootstrap script. `evaluate()` compiles code with `new Function`, so a policy that restricts scripts must allow `'unsafe-eval'`, plus `blob:` for `defineModule()` modules and the hosts you import from. Example: `"default-src 'none'; script-src 'unsafe-eval' blob: https://esm.sh; img-src data:"` leaves the frame no network except module imports from esm.sh.
+- **`csp`** is injected as `<meta http-equiv="Content-Security-Policy">` after andbox's bootstrap script. `evaluate()` compiles code with `new Function`, so a policy that restricts scripts must allow `'unsafe-eval'`, plus `blob:` for `defineModule()` modules and the hosts you import from. Example: `"default-src 'none'; script-src 'unsafe-eval' blob: https://esm.sh; img-src data:"` leaves the frame's subresource requests (`fetch`, `XMLHttpRequest`, `WebSocket`, images, scripts) nothing but module imports from esm.sh. It does not stop the frame from navigating itself to another host, which sends a request too; that needs `frameSrc` (below).
 - **`iframeSandbox: ['allow-forms', 'allow-popups', ...]`** adds sandbox tokens. `'allow-same-origin'` is refused: combined with `allow-scripts` it puts the frame in your origin, where it can reach your page and storage and delete its own `sandbox` attribute. `dangerouslyAllowSameOrigin: true` permits it for code you trust completely.
 - **Browser only.** Without a DOM (Node, a Worker) `createSandbox({ mode: 'iframe' })` rejects. `workerFactory`, `nodeWorker` and the wasm limits do not apply; `untrusted: true` still means `mode: 'wasm'`.
 - **Startup is bounded** by `defaultTimeoutMs`: a frame that never completes its handshake (for example a `container` that is not in a document) rejects `createSandbox()` and is removed. To give up sooner (the host is tearing the pane down), pass `signal` and abort it: `createSandbox()` rejects with an `AbortError` and the frame, its handshake listener and its timer are removed.
@@ -653,7 +655,7 @@ The [Chrome AI bridge](#chrome-ai-bridge): `{ apis?, onRequest?, budgets?: { max
 
 ### `createStdio()`
 
-Creates an async iterable stream for console output capture.
+Returns `{ push, end, stream }` for capturing console output: `push(msg)` adds a message (ignored after `end()`), `end()` closes it, and `stream` is the async iterable to read with `for await`. The returned object itself is not iterable.
 
 ### `makeDeferred()`, `makeAbortError()`, `makeTimeoutError(ms)`
 

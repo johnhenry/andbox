@@ -118,6 +118,69 @@ describe('node mode — explicit selection', () => {
   });
 });
 
+describe('node mode — Blob stays the real Blob in the thread (#57)', () => {
+  it('Response, Request and FormData accept a Blob body', async () => {
+    const sb = await make({ mode: 'node-worker' });
+    assert.equal(await sb.evaluate(`return await new Response(new Blob(['abc'])).text()`), 'abc');
+    assert.equal(
+      await sb.evaluate(`return await new Request('http://x.test/', { method: 'POST', body: new Blob(['abc']) }).text()`),
+      'abc',
+    );
+    assert.equal(
+      await sb.evaluate(`
+        const form = new FormData();
+        form.append('f', new Blob(['abc']), 'f.txt');
+        return await form.get('f').text();
+      `),
+      'abc',
+    );
+  });
+
+  it('a File from node:buffer is a Blob and works as a body', async () => {
+    const sb = await make({ mode: 'node-worker' });
+    assert.deepEqual(
+      await sb.evaluate(`
+        const { File } = process.getBuiltinModule('node:buffer');
+        const file = new File(['abc'], 'a.txt');
+        return [file instanceof Blob, await new Response(file).text()];
+      `),
+      [true, 'abc'],
+    );
+  });
+
+  it('Blob has its own methods, binary parts and subclasses', async () => {
+    const sb = await make({ mode: 'node-worker' });
+    assert.deepEqual(
+      await sb.evaluate(`
+        const blob = new Blob(['ab', new Uint8Array([99])], { type: 'text/plain' });
+        class Named extends Blob {}
+        const named = new Named(['x']);
+        return [
+          await blob.text(), blob.size, blob.type, blob instanceof Blob, blob.constructor === Blob,
+          named instanceof Named, named instanceof Blob, await named.text(),
+        ];
+      `),
+      ['abc', 3, 'text/plain', true, true, true, true, 'x'],
+    );
+  });
+
+  it('a Blob of source text can still be imported through URL.createObjectURL', async () => {
+    const sb = await make({ mode: 'node-worker' });
+    assert.equal(
+      await sb.evaluate(`
+        const url = URL.createObjectURL(new Blob(['export default 7'], { type: 'text/javascript' }));
+        try { return (await import(url)).default; } finally { URL.revokeObjectURL(url); }
+      `),
+      7,
+    );
+  });
+
+  it('holds with nodeWorker.permissions', async () => {
+    const sb = await make({ nodeWorker: { permissions: true } });
+    assert.equal(await sb.evaluate(`return await new Response(new Blob(['abc'])).text()`), 'abc');
+  });
+});
+
 describe('node mode — data-uri mode', () => {
   it('executes code, returns default export, captures print', async () => {
     const sb = createSandbox({ mode: 'data-uri' });

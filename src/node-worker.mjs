@@ -7,10 +7,11 @@
  * source is passed as text with `{ eval: true }` (the thread starts as a
  * CommonJS script, which is all the worker source needs), preceded by a
  * small prelude that maps `parentPort` onto `self.postMessage` /
- * `self.onmessage` / `self.close`, and shims `Blob` + `URL.createObjectURL`
- * *inside the thread only* so the worker's virtual-module loader mints
- * `data:` URLs (which Node can `import()`) instead of `blob:` URLs. The
- * worker source itself is the same string the browser uses.
+ * `self.onmessage` / `self.close`, and shims `URL.createObjectURL`
+ * *inside the thread only* so a `Blob` built there from strings gets a
+ * `data:` URL (which Node can `import()`) instead of a `blob:` URL. `Blob`
+ * itself stays Node's own class (andbox#57). The worker source itself is
+ * the same string the browser uses.
  *
  * Virtual modules in the thread are served by `node-vfs.mjs` (in-thread
  * `module.registerHooks`), so they can import each other relatively, by
@@ -49,12 +50,27 @@ parentPort.on('message', (data) => {
   try { const r = globalThis.onmessage?.({ data }); r?.catch?.((e) => { throw e; }); }
   catch (e) { parentPort.postMessage({ type: 'error', message: String(e?.message ?? e) }); }
 });
-// import(blob:) is unsupported by Node's ESM loader; data: works.
-globalThis.Blob = class AndboxNodeBlob {
-  constructor(parts) { this.text = parts.map(String).join(''); }
-};
-URL.createObjectURL = (b) => 'data:text/javascript;base64,' + Buffer.from(b.text).toString('base64');
-URL.revokeObjectURL = () => {};
+// import(blob:) is unsupported by Node's ESM loader; data: works. The real
+// Blob stays the global (andbox#57: a stand-in class broke Response, Request
+// and FormData bodies); the text of a Blob built here from strings is kept
+// on the side so URL.createObjectURL() can mint a data: URL for it.
+const __RealBlob = globalThis.Blob;
+const __blobText = new WeakMap();
+const __createObjectURL = URL.createObjectURL;
+const __revokeObjectURL = URL.revokeObjectURL;
+globalThis.Blob = new Proxy(__RealBlob, {
+  construct(target, args, newTarget) {
+    const blob = Reflect.construct(target, args, newTarget);
+    const parts = args[0];
+    if (Array.isArray(parts) && parts.every((p) => typeof p === 'string')) __blobText.set(blob, parts.join(''));
+    return blob;
+  },
+});
+__RealBlob.prototype.constructor = globalThis.Blob;
+URL.createObjectURL = (b) => __blobText.has(b)
+  ? 'data:text/javascript;base64,' + Buffer.from(__blobText.get(b)).toString('base64')
+  : __createObjectURL.call(URL, b);
+URL.revokeObjectURL = (u) => { if (typeof u === 'string' && u.startsWith('blob:')) __revokeObjectURL.call(URL, u); };
 
 ${harden ? `
 __vfs.denyHostResources();
