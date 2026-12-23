@@ -425,6 +425,97 @@ test.describe("mode: 'iframe'", () => {
     expect(r.children).toBe(0);
   });
 
+  // andbox#61: a host that moves the element while the sandbox is still
+  // starting reloads its document. The start must fail at once and release
+  // everything it made: the handshake `message` listener, the startup timer
+  // and the element itself.
+  for (const frameSrc of [undefined, []]) {
+    test(`moving the frame while it starts${frameSrc ? ' (frameSrc wrapper)' : ''} fails the start and leaves nothing behind`, async ({ page }) => {
+      const r = await host(page, async (make, settle, frameSrc) => {
+        // Count what the start registers on the host window and what it leaves.
+        const messageListeners = new Set();
+        const timers = new Set();
+        const real = {
+          add: window.addEventListener, remove: window.removeEventListener,
+          setTimeout: window.setTimeout, clearTimeout: window.clearTimeout,
+        };
+        window.addEventListener = function (type, fn, ...rest) {
+          if (type === 'message') messageListeners.add(fn);
+          return real.add.call(this, type, fn, ...rest);
+        };
+        window.removeEventListener = function (type, fn, ...rest) {
+          if (type === 'message') messageListeners.delete(fn);
+          return real.remove.call(this, type, fn, ...rest);
+        };
+        window.setTimeout = function (fn, ms, ...rest) {
+          const id = real.setTimeout.call(window, (...a) => { timers.delete(id); fn(...a); }, ms, ...rest);
+          timers.add(id);
+          return id;
+        };
+        window.clearTimeout = function (id) {
+          timers.delete(id);
+          return real.clearTimeout.call(window, id);
+        };
+        try {
+          const a = document.createElement('div');
+          const b = document.createElement('div');
+          document.body.append(a, b);
+          const framesBefore = document.querySelectorAll('iframe').length;
+          let moved = 0;
+          let registered = 0;
+          const t0 = performance.now();
+          const failed = await settle(make({
+            container: a,
+            frameSrc,
+            defaultTimeoutMs: 8000,
+            // Park the frame elsewhere as soon as its first document has loaded.
+            onFrame(frame) {
+              registered = messageListeners.size;
+              frame.addEventListener('load', () => { if (moved++ === 0) b.appendChild(frame); }, { once: true });
+            },
+          }));
+          return {
+            failed,
+            elapsed: performance.now() - t0,
+            moved,
+            registered,
+            listenersLeft: messageListeners.size,
+            timersLeft: timers.size,
+            framesLeft: document.querySelectorAll('iframe').length - framesBefore,
+          };
+        } finally {
+          window.addEventListener = real.add;
+          window.removeEventListener = real.remove;
+          window.setTimeout = real.setTimeout;
+          window.clearTimeout = real.clearTimeout;
+        }
+      }, frameSrc);
+      expect(r.moved).toBe(1);
+      expect(r.registered).toBe(1); // the count sees andbox's handshake listener
+      expect(r.failed).toMatchObject({ ok: false });
+      expect(r.failed.message).toMatch(/unloaded/);
+      expect(r.elapsed).toBeLessThan(4000); // not the 8 s startup timeout
+      expect(r.listenersLeft).toBe(0);
+      expect(r.timersLeft).toBe(0);
+      expect(r.framesLeft).toBe(0);
+    });
+  }
+
+  test('Element.moveBefore() moves a started frame without reloading it (skipped where the browser lacks it)', async ({ page }) => {
+    test.skip(!(await page.evaluate(() => typeof Element.prototype.moveBefore === 'function')), 'this browser has no Element.moveBefore');
+    const r = await host(page, async (make) => {
+      const a = document.createElement('div');
+      const b = document.createElement('div');
+      document.body.append(a, b);
+      const sb = await make({ container: a });
+      const frame = sb.iframe;
+      await sb.evaluate('globalThis.kept = 41');
+      b.moveBefore(frame, null);
+      return { parentIsB: frame.parentNode === b, same: sb.iframe === frame, kept: await sb.evaluate('return globalThis.kept + 1') };
+    });
+    expect(r).toEqual({ parentIsB: true, same: true, kept: 42 });
+  });
+
   test('dispose() removes the frame and rejects pending and later calls', async ({ page }) => {
     const r = await host(page, async (make, settle) => {
       const sb = await make();
