@@ -49,6 +49,8 @@ function wasmWorkerMain() {
   const pendingRpc = new Map();
   const live = new Set(); // abort functions for in-flight evaluations
   let rpcSeq = 0;
+  // True while an evaluation that hit a limit is being torn down (andbox#54).
+  let quietAbort = false;
 
   // ── Engine ──
 
@@ -64,6 +66,17 @@ function wasmWorkerMain() {
     const variant = eng.newVariant(eng.variant, {
       ...(config.wasmURL ? { wasmLocation: config.wasmURL } : {}),
       wasmMemory: new WebAssembly.Memory({ initial: INITIAL_PAGES, maximum: maxPages }),
+      emscriptenModule: {
+        // Where Emscripten prints (default: console.error). An async function
+        // that was interrupted by a limit leaves objects QuickJS cannot free,
+        // so freeing its runtime fails an assertion and aborts the engine.
+        // teardown() expects that and reloads the engine; only that one
+        // message, at that one moment, is dropped (andbox#54).
+        printErr: (...args) => {
+          if (quietAbort && typeof args[0] === 'string' && args[0].startsWith('Aborted(')) return;
+          console.error(...args);
+        },
+      },
     });
     return eng.newQuickJSWASMModuleFromVariant(variant);
   }
@@ -225,8 +238,12 @@ function wasmWorkerMain() {
         deferreds.clear();
         for (let i = owned.length - 1; i >= 0; i--) { try { if (owned[i].alive) owned[i].dispose(); } catch {} }
         owned.length = 0;
+        // A throw here is the engine aborting (see printErr in loadEngine):
+        // drop it, the next evaluation loads a fresh one.
+        quietAbort = fuelHit || deadlineHit || memHit;
         try { if (ctx?.alive) ctx.dispose(); } catch { enginePromise = null; }
         try { if (rt?.alive) rt.dispose(); } catch { enginePromise = null; }
+        quietAbort = false;
         ctx = null;
         rt = null;
       }
