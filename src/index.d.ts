@@ -652,6 +652,14 @@ export interface SandboxOptions {
    */
   unref?: boolean;
   /**
+   * Cancels a sandbox that is still starting (`worker`, `node-worker`, `wasm`
+   * and `iframe` modes). Aborting before `createSandbox()` resolves rejects it
+   * with an `AbortError` and removes what the start made: the Worker or
+   * frame, the handshake listener and the startup timer. Aborting after it
+   * resolved does nothing; use `dispose()`. Other modes throw if it is given.
+   */
+  signal?: AbortSignal;
+  /**
    * Hostnames `sandboxImport()` may load remote http(s) modules from, in
    * addition to the host of `baseURL`. Unset (default): remote imports are
    * allowed. Provided: only these hosts; `[]` denies all remote imports.

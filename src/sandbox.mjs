@@ -309,6 +309,7 @@ async function createServiceWorkerSandbox(options = {}) {
  * @property {string} [baseURL] - Base URL for relative imports
  * @property {import('./capability-gate.mjs').GatePolicy} [policy] - Rate limiting policy
  * @property {(level: string, ...args: string[]) => void} [onConsole] - Console output handler
+ * @property {AbortSignal} [signal] - worker, node-worker, wasm and iframe modes: cancels a sandbox that is still starting (andbox#48)
  * @property {Element} [container] - mode: 'iframe': element the frame is appended to (default: offscreen in document.body)
  * @property {string} [html] - mode: 'iframe': initial body markup
  * @property {string} [csp] - mode: 'iframe': Content-Security-Policy for the frame
@@ -325,6 +326,8 @@ const SUPPORTED_MODES = ['worker', 'node-worker', 'wasm', 'iframe', 'inline', 'd
 const NETWORK_MODES = ['worker', 'node-worker', 'iframe'];
 /** Modes whose runtime can install bridges (`bridges`, andbox#46). */
 const BRIDGE_MODES = NETWORK_MODES;
+/** Modes whose start `signal` can cancel (andbox#48): the Worker-shaped ones. */
+const SIGNAL_MODES = ['worker', 'node-worker', 'wasm', 'iframe'];
 
 /**
  * Create a new sandboxed runtime.
@@ -343,6 +346,8 @@ export function createSandbox(options = {}) {
       );
     }
     return Promise.resolve(createSandbox({ ...options, untrusted: false, mode: 'wasm' })).catch((err) => {
+      // The caller cancelled the start (`signal`); that says nothing about wasm.
+      if (options.signal?.aborted && err?.name === 'AbortError') throw err;
       throw new Error(
         `createSandbox({ untrusted: true }) needs mode: 'wasm', which is unavailable here: ${err?.message ?? err}`,
         { cause: err }
@@ -376,6 +381,12 @@ export function createSandbox(options = {}) {
   }
   // Refuse a bad bridge definition before starting anything.
   if (options.bridges !== undefined) normalizeBridges(options.bridges);
+  if (options.signal !== undefined && !SIGNAL_MODES.includes(mode)) {
+    throw new Error(
+      `The signal option applies to ${SIGNAL_MODES.map((m) => `mode: '${m}'`).join(', ')}, not mode: '${mode}'.` +
+      (mode === 'service-worker' ? ' Bound the wait for activation with timeoutMs.' : ' This mode has no start to cancel.')
+    );
+  }
   if (mode === 'inline') return createInlineSandbox(options);
   if (mode === 'data-uri') return createDataUriSandbox(options);
   if (mode === 'service-worker') return createServiceWorkerSandbox(options);
@@ -483,7 +494,22 @@ async function createWorkerSandbox(options = {}, kind = 'worker') {
     allowedImportHosts,
     network,
     bridges,
+    signal,
   } = options;
+
+  // `signal` (andbox#48) cancels the start, and only the start: once the
+  // sandbox exists, dispose() is how it ends. Checked before anything is made
+  // and after each wait below; while the Worker configures, an abort rejects
+  // that wait and the start's own failure path terminates the Worker.
+  if (signal !== undefined &&
+      !(signal !== null && typeof signal === 'object' && typeof signal.aborted === 'boolean' &&
+        typeof signal.addEventListener === 'function' && typeof signal.removeEventListener === 'function')) {
+    throw new TypeError('signal must be an AbortSignal');
+  }
+  const throwIfStartAborted = () => {
+    if (signal?.aborted) throw makeAbortError('Sandbox creation aborted');
+  };
+  throwIfStartAborted();
 
   // undefined = unset: remote imports allowed. An array (even empty) restricts.
   if (allowedImportHosts !== undefined &&
@@ -512,6 +538,7 @@ async function createWorkerSandbox(options = {}, kind = 'worker') {
   if (!workerFactory && (forceNode || (typeof Worker === 'undefined' && isNodeRuntime()))) {
     workerFactory = await createNodeWorkerFactory(nodeWorker);
     usingNode = true;
+    throwIfStartAborted();
   }
   if (nodeWorker && !usingNode) {
     // A security option that silently does nothing is worse than an error.
@@ -533,6 +560,7 @@ async function createWorkerSandbox(options = {}, kind = 'worker') {
       );
     }
     wasmConfig = await resolveWasmConfig(options, baseURL, usingNode);
+    throwIfStartAborted();
   }
 
   // `network` (andbox#39): the sandbox's global fetch calls the host's `fetch`
@@ -989,14 +1017,22 @@ async function createWorkerSandbox(options = {}, kind = 'worker') {
 
   // ── Initialize ──
   beginOp();
+  let onStartAbort = null;
   try {
     createWorker();
+    if (signal) {
+      // configureWorker() sets rejectConfigure before its first wait.
+      onStartAbort = () => rejectConfigure?.(makeAbortError('Sandbox creation aborted'));
+      signal.addEventListener('abort', onStartAbort, { once: true });
+    }
     await configureWorker();
   } catch (e) {
-    // e.g. the WASM engine failed to load: do not leave the thread running.
+    // e.g. the WASM engine failed to load, or `signal` aborted: do not leave
+    // the thread (or the frame, its handshake listener and timer) behind.
     terminateWorker();
     throw e;
   } finally {
+    if (onStartAbort) signal.removeEventListener('abort', onStartAbort);
     endOp();
   }
 
