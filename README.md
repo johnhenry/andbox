@@ -701,7 +701,7 @@ See `examples/06-service-worker-mode/` for a complete, runnable (browser-only) d
 
 #### Serving a multi-file site to a sandboxed frame
 
-[`mode: 'iframe'`](#mode-iframe) runs code in `<iframe sandbox="allow-scripts">`, an opaque origin. Measured in Chromium and Firefox ([andbox#60](https://github.com/johnhenry/andbox/issues/60); WebKit not measured), **a Service Worker registered by your page does not serve such a frame**:
+[`mode: 'iframe'`](#mode-iframe) runs code in `<iframe sandbox="allow-scripts">`, an opaque origin. Measured in Chromium, Firefox and WebKit ([andbox#60](https://github.com/johnhenry/andbox/issues/60), [andbox#63](https://github.com/johnhenry/andbox/issues/63)), **a Service Worker registered by your page does not serve such a frame**:
 
 - The frame's navigation (`frame.src = '/virtual/index.html'`) is not handled by the worker. It goes to the network (`fromServiceWorker` is false), so you get whatever your server has at that path, normally a 404. A Service Worker serves clients that have a real origin, and an opaque origin has none.
 - So `service-worker` mode does not compose with `iframe` mode, and neither does anything that needs the worker to see the frame's subresource requests (`<script src>`, `<link>`, `fetch`, module imports). Do not give such a frame `allow-same-origin` to make it work: that puts it in your origin, where it can reach your page and storage (see `iframeSandbox`).
