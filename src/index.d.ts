@@ -544,6 +544,8 @@ export interface EvaluateOptions {
  * `signal` aborts when the sandbox's Worker is terminated (timeout, an
  * aborted `evaluate()`, `dispose()`, crash); cooperative capabilities should
  * pass it to whatever they are doing (`fetch(url, { signal })`, ...).
+ * In `mode: 'wasm'` it also aborts when the evaluation that made the call
+ * fails (deadline, fuel, memory limit, a throw) while the Worker lives on.
  */
 export interface CapabilityContext {
   signal: AbortSignal;

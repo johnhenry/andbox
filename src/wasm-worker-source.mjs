@@ -13,7 +13,7 @@
  * `defineModule`, `evaluate` (with `limits`), `capabilityResult`, `dispose`;
  * the Worker sends `configured` (with `error` if the engine failed to load),
  * `moduleDefined`, `result` (with `stats` and, for failures, `error.code`),
- * `capabilityCall`, `console`.
+ * `capabilityCall` (with `evalId`), `console`.
  *
  * The function must stay self-contained (no free variables): it is inlined as
  * text via `Function.prototype.toString`, exactly like `installNodeVfs`.
@@ -368,7 +368,9 @@ function wasmWorkerMain() {
               pump();
             },
           });
-          self.postMessage({ type: 'capabilityCall', id, name, args });
+          // evalId: the host aborts this call's `this.signal` when this
+          // evaluation fails while the Worker lives on (andbox#35).
+          self.postMessage({ type: 'capabilityCall', id, name, args, evalId: msg.id });
           return deferred.handle;
         }));
 

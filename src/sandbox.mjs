@@ -382,6 +382,20 @@ export function createSandbox(options = {}) {
   return createWorkerSandbox(options, mode);
 }
 
+/**
+ * A signal that aborts when either of two does, with that one's reason.
+ * `AbortSignal.any()` where the platform has it.
+ */
+function anySignal(a, b) {
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any([a, b]);
+  const controller = new AbortController();
+  for (const s of [a, b]) {
+    if (s.aborted) { controller.abort(s.reason); break; }
+    s.addEventListener('abort', () => controller.abort(s.reason), { once: true });
+  }
+  return controller.signal;
+}
+
 /** Default limits for `mode: 'wasm'` (0 = unlimited / not enforced). */
 const WASM_DEFAULTS = Object.freeze({
   fuel: 0,
@@ -665,6 +679,10 @@ async function createWorkerSandbox(options = {}, kind = 'worker') {
             if (msg.success) {
               entry.resolve(msg.value);
             } else {
+              // mode: 'wasm' ended this evaluation inside the engine and kept
+              // the Worker, so the Worker's lifetime signal does not fire:
+              // tell the capability calls it left in flight (andbox#35).
+              entry.capabilityAbort?.abort(new Error('Sandbox evaluation ended'));
               const err = new Error(msg.error?.message || 'Evaluation failed');
               err.name = msg.error?.name || 'Error';
               if (msg.error?.code) err.code = msg.error.code;
@@ -679,7 +697,7 @@ async function createWorkerSandbox(options = {}, kind = 'worker') {
         }
 
         case 'capabilityCall': {
-          handleCapabilityCall(msg.id, msg.name, msg.args);
+          handleCapabilityCall(msg.id, msg.name, msg.args, msg.evalId);
           break;
         }
 
@@ -739,7 +757,7 @@ async function createWorkerSandbox(options = {}, kind = 'worker') {
     }
   }
 
-  async function handleCapabilityCall(rpcId, name, args) {
+  async function handleCapabilityCall(rpcId, name, args, evalId) {
     // Bind to the worker that made the call. If it is killed (timeout, abort,
     // dispose, crash) while the capability is still running, the late result
     // must be dropped: `worker` is then null or a *different* replacement
@@ -747,6 +765,15 @@ async function createWorkerSandbox(options = {}, kind = 'worker') {
     const callerWorker = worker;
     const callerSignal = workerAbort?.signal;
     if (!callerWorker || !callerSignal) return;
+    // mode: 'wasm' names the evaluation that made the call (only its worker
+    // script can: the guest has no postMessage). The call's signal then also
+    // aborts when that evaluation fails on its own (andbox#35).
+    let signal = callerSignal;
+    const evalEntry = wasmConfig && evalId != null ? pending.get(evalId) : undefined;
+    if (evalEntry) {
+      evalEntry.capabilityAbort ??= new AbortController();
+      signal = anySignal(callerSignal, evalEntry.capabilityAbort.signal);
+    }
     const reply = (payload) => {
       if (worker !== callerWorker || callerSignal.aborted) return;
       try {
@@ -765,7 +792,7 @@ async function createWorkerSandbox(options = {}, kind = 'worker') {
       // The signal travels as `this`, not as an argument, so capabilities
       // with their own arity (Math.max, rest params, ...) are unaffected.
       // It aborts when this Worker is terminated (andbox#8).
-      const value = await fn.call({ signal: callerSignal, name }, ...args);
+      const value = await fn.call({ signal, name }, ...args);
       reply({ success: true, value });
     } catch (e) {
       reply({ success: false, error: e?.message || String(e) });
