@@ -54,11 +54,42 @@ describe('createNetworkFetch', () => {
     );
   });
 
-  it('passes through all hosts when no allowlist is configured (no redirect enforcement)', async () => {
-    const mockFetch = async () => new Response('ok', { status: 200 });
-    const gatedFetch = createNetworkFetch(null, mockFetch);
-    const res = await gatedFetch('https://anywhere.example.com/data');
+  it("passes every host through for the explicit '*' (no redirect enforcement)", async () => {
+    const seen = [];
+    const mockFetch = async (url, init) => { seen.push([url, init]); return new Response('ok', { status: 200 }); };
+    const gatedFetch = createNetworkFetch('*', mockFetch);
+    const init = { method: 'POST' };
+    const res = await gatedFetch('https://anywhere.example.com/data', init);
     assert.equal(res.status, 200);
+    assert.deepEqual(seen, [['https://anywhere.example.com/data', init]]);
+  });
+
+  it('throws straight away on a missing or empty list, without a fetch (#44)', () => {
+    const mockFetch = () => assert.fail('must not fetch');
+    const re = /createNetworkFetch: allowedHosts must be an array with at least one hostname, or '\*'/;
+    assert.throws(() => createNetworkFetch(), { name: 'TypeError', message: re });
+    for (const hosts of [undefined, null, [], '', false, 'example.com', () => true, new Set(['example.com'])]) {
+      assert.throws(() => createNetworkFetch(hosts, mockFetch), { name: 'TypeError', message: re }, String(hosts));
+    }
+  });
+
+  it('throws on list entries that could never match (#44)', () => {
+    for (const entry of ['example.com:8080', 'https://example.com', 'example.com/path', '*', '*.example.com', '::1', '', 42, undefined]) {
+      assert.throws(
+        () => createNetworkFetch(['ok.example.com', entry]),
+        { name: 'TypeError', message: /^createNetworkFetch: allowedHosts: / },
+        String(entry),
+      );
+    }
+  });
+
+  it('normalises list entries the way URL does (#44)', async () => {
+    const mockFetch = async () => new Response('ok', { status: 200 });
+    const gatedFetch = createNetworkFetch(['API.Example.com', 'b\u00fccher.example', '127.1', '[::1]'], mockFetch);
+    for (const url of ['https://api.example.com:8443/', 'https://xn--bcher-kva.example/', 'http://127.0.0.1/', 'http://[::1]:3000/']) {
+      assert.equal((await gatedFetch(url)).status, 200, url);
+    }
+    await assert.rejects(() => gatedFetch('https://www.api.example.com/'), /not in the allowlist/);
   });
 
   it('rejects invalid URLs', async () => {

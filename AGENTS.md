@@ -78,7 +78,10 @@ CI (`.github/workflows/ci.yml`) runs `npm install`, `npm test`,
   policy follows redirects hop by hop with `redirect: 'manual'` and must fail
   closed on an `opaqueredirect` (what a browser's `fetch` returns): never
   "fix" that by letting the platform follow and checking only the final URL,
-  which would already have contacted the intermediate hosts.
+  which would already have contacted the intermediate hosts. The standalone
+  `createNetworkFetch()` has the same rule: a missing or empty list throws and
+  only `'*'` allows every host
+  ([andbox#44](https://github.com/johnhenry/andbox/issues/44)).
 
 - **`mode: 'wasm'` runs QuickJS, not the Worker's engine.** Its worker script
   (`src/wasm-worker-source.mjs`) is a real function stringified with

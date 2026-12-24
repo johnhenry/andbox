@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Breaking (for 0.4.0): `createNetworkFetch()` no longer allows every host when its list
+  is missing or empty.** `createNetworkFetch()`, `createNetworkFetch(null, fetchFn)` and
+  `createNetworkFetch([])` now throw a `TypeError` when called. To keep the old behaviour,
+  ask for it: `createNetworkFetch('*', fetchFn)`. List entries follow the same rules as
+  `network.allowedHosts`: they are normalised (`'BÜCHER.example'` matches
+  `xn--bcher-kva.example`), and an entry with a port, scheme, path or wildcard, which used
+  to match nothing, throws. In `index.d.ts` the first parameter is now required
+  (`readonly string[] | '*'`). `createSandbox({ network })` is unchanged. See
+  [#44](https://github.com/johnhenry/andbox/issues/44).
 - **Added: `createSandbox({ signal })` cancels a sandbox that is still starting**
   (`worker`, `node-worker`, `wasm` and `iframe` modes). Aborting before the promise
   resolves rejects it with an `AbortError` and removes what the start made: the Worker

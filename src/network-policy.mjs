@@ -5,21 +5,29 @@
 /**
  * Create a fetch function that enforces a URL allowlist.
  *
- * @param {string[]} [allowedHosts] - Array of allowed hostnames. If empty/null, all hosts allowed.
+ * @param {string[] | '*'} allowedHosts - Allowed hostnames (at least one; same entry rules as
+ *   `network.allowedHosts`), or the string `'*'` for every host. Anything else throws a TypeError.
  * @param {typeof fetch} [fetchFn] - The fetch implementation to wrap (defaults to globalThis.fetch).
  * @returns {(url: string, init?: RequestInit) => Promise<Response>}
  */
 export function createNetworkFetch(allowedHosts, fetchFn) {
   const realFetch = fetchFn || globalThis.fetch?.bind(globalThis);
 
-  if (!allowedHosts || allowedHosts.length === 0) {
+  if (allowedHosts === ANY_HOST) {
     return async (url, init) => {
       if (!realFetch) throw new Error('fetch is not available');
       return realFetch(url, init);
     };
   }
 
-  const hostSet = new Set(allowedHosts.map(h => h.toLowerCase()));
+  if (!Array.isArray(allowedHosts) || allowedHosts.length === 0) {
+    throw new TypeError(
+      "createNetworkFetch: allowedHosts must be an array with at least one hostname, or '*' to allow every host. " +
+      "For example: createNetworkFetch(['api.example.com'])"
+    );
+  }
+
+  const hostSet = new Set(normalizeHostList(allowedHosts, 'createNetworkFetch: allowedHosts'));
 
   return async (url, init) => {
     if (!realFetch) throw new Error('fetch is not available');
@@ -131,24 +139,29 @@ const ENTRY_HINT =
  * compared with a request URL's hostname. Throws on anything that would
  * silently never match (a port, a scheme, a path, a wildcard).
  */
-function normalizeHostEntry(entry) {
+function normalizeHostEntry(entry, option) {
   if (typeof entry !== 'string' || entry.length === 0) {
-    throw new TypeError(`network.allowedHosts: ${ENTRY_HINT} (got ${JSON.stringify(entry)})`);
+    throw new TypeError(`${option}: ${ENTRY_HINT} (got ${JSON.stringify(entry)})`);
   }
   if (entry === ANY_HOST) {
-    throw new TypeError("network.allowedHosts: to allow any host pass the string '*' itself, not inside an array");
+    throw new TypeError(`${option}: to allow any host pass the string '*' itself, not inside an array`);
   }
   const bare = entry.startsWith('[') ? entry.replace(/^\[[^\]]*\]/, '') : entry;
   if (/[/?#@\s*\\]/.test(entry) || bare.includes(':')) {
-    throw new TypeError(`network.allowedHosts: ${ENTRY_HINT} (got '${entry}')`);
+    throw new TypeError(`${option}: ${ENTRY_HINT} (got '${entry}')`);
   }
   let hostname;
   try {
     hostname = new URL(`http://${entry}/`).hostname;
   } catch {
-    throw new TypeError(`network.allowedHosts: '${entry}' is not a valid hostname; ${ENTRY_HINT}`);
+    throw new TypeError(`${option}: '${entry}' is not a valid hostname; ${ENTRY_HINT}`);
   }
   return hostname;
+}
+
+/** Normalise a whole list, without duplicates. `option` names it in error messages. */
+function normalizeHostList(hosts, option) {
+  return [...new Set(hosts.map((entry) => normalizeHostEntry(entry, option)))];
 }
 
 /**
@@ -186,7 +199,7 @@ export function validateNetworkOptions(network) {
         `For example:\n${ALLOWED_HOSTS_EXAMPLE}`
       );
     }
-    hosts = [...new Set(allowedHosts.map(normalizeHostEntry))];
+    hosts = normalizeHostList(allowedHosts, 'network.allowedHosts');
   } else {
     throw new TypeError(
       "network.allowedHosts must be an array of hostnames, a function (url: URL) => boolean, or '*' " +

@@ -207,12 +207,14 @@ export declare function createVirtualModuleRegistry(
 /**
  * Create a fetch function that enforces a URL hostname allowlist.
  *
- * @param allowedHosts  Array of allowed hostnames. If empty/null, all hosts are allowed.
+ * @param allowedHosts  Allowed hostnames, with the same entry rules as `network.allowedHosts`
+ *                      (no scheme, port, path or wildcard), or the string `'*'` to allow every
+ *                      host. A missing or empty list throws a `TypeError`.
  * @param fetchFn       The fetch implementation to wrap (defaults to globalThis.fetch).
  * @returns A gated fetch function.
  */
 export declare function createNetworkFetch(
-  allowedHosts?: string[] | null,
+  allowedHosts: readonly string[] | '*',
   fetchFn?: typeof globalThis.fetch,
 ): (url: string, init?: RequestInit) => Promise<Response>;
 
