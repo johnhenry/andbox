@@ -633,9 +633,11 @@ registry.dispose();                                  // revokes blob URLs / drop
 
 **Honest caveat (browser / `blob:` backend):** this only solves module *resolution* (the URL a given specifier should point at), not automatic rewriting of `import` statements inside the source text, and not general asset URLs (`<img src>`, CSS `url()`) or navigation. A `blob:` URL has no hierarchical path of its own, so a literal `import "./util.js"` statement inside blob-served source will **not** resolve on its own in a browser -- call `resolveSpecifier()` yourself with the specifier your loader saw and use the URL it returns (or rewrite the specifier to that URL before creating the blob). See [andbox#13](https://github.com/johnhenry/andbox/issues/13) for the full design discussion, and [andbox#14](https://github.com/johnhenry/andbox/issues/14) for the harder "make it behave like a real server" problem this deliberately does not attempt to solve.
 
-### `createNetworkFetch(allowedHosts?, fetchFn?)`
+### `createNetworkFetch(allowedHosts, fetchFn?)`
 
-Creates a fetch function that checks the request hostname against an allowlist before calling through. Requests are made with `redirect: 'manual'` and any redirect response is rejected, so an allowlisted host cannot send the caller elsewhere (see [Security model](#security-model)). It is what `network: { allowedHosts: [...] }` puts in front of the sandbox's `fetch`. Unlike `network.allowedHosts`, a missing or empty list here still allows every host ([andbox#44](https://github.com/johnhenry/andbox/issues/44)).
+Creates a fetch function that checks the request hostname against an allowlist before calling through. Requests are made with `redirect: 'manual'` and any redirect response is rejected, so an allowlisted host cannot send the caller elsewhere (see [Security model](#security-model)). It is what `network: { allowedHosts: [...] }` puts in front of the sandbox's `fetch`.
+
+`allowedHosts` is required. A list needs at least one entry, and entries follow the same rules as `network.allowedHosts`: hostnames, normalised the way `URL` does it, and an entry with a port, scheme, path or wildcard throws. `createNetworkFetch('*')` allows every host and leaves redirects to the underlying `fetch`. A missing or empty list throws a `TypeError`; before 0.4.0 it allowed every host ([andbox#44](https://github.com/johnhenry/andbox/issues/44)).
 
 ```js
 import { createNetworkFetch } from '@johnhenry/andbox';
