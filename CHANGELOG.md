@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — `createNetworkFetch()` needs a host list; cancel a sandbox that is starting (2026-12-25)
 
-- **Breaking (for 0.4.0): `createNetworkFetch()` no longer allows every host when its list
+- **Breaking: `createNetworkFetch()` no longer allows every host when its list
   is missing or empty.** `createNetworkFetch()`, `createNetworkFetch(null, fetchFn)` and
   `createNetworkFetch([])` now throw a `TypeError` when called. To keep the old behaviour,
   ask for it: `createNetworkFetch('*', fetchFn)`. List entries follow the same rules as
